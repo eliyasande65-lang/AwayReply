@@ -51,6 +51,20 @@ class ReplyService : NotificationListenerService() {
         val now = System.currentTimeMillis()
         if (now - time > 2 * 60_000 || time - now > 60_000) return
 
+        // Keep each WhatsApp contact's conversation isolated and persistent.
+        val shortcutId = extras.getString("android.shortcutId").orEmpty()
+        val contactIdentity = "${sbn.packageName}|${shortcutId.ifBlank { name.lowercase(Locale.ROOT) }}"
+
+        // RemoteInput replies can cause WhatsApp to repost a notification containing our
+        // own reply. Remember replies before sending and ignore matching notification echoes.
+        val outgoing = getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
+        val outgoingKey = "sent_" + sha256("$contactIdentity|${text.lowercase(Locale.ROOT)}")
+        val sentAt = outgoing.getLong(outgoingKey, 0L)
+        if (sentAt > 0L && now - sentAt in 0L..60_000L) {
+            log(this, "Ignored own-reply notification echo for $name")
+            return
+        }
+
         val messageId = "${sbn.key}|$time|$text"
         if (!seen.add(messageId)) return
         if (seen.size > 300) seen.remove(seen.first())
@@ -62,15 +76,16 @@ class ReplyService : NotificationListenerService() {
             ?: return skip("no Reply button on the notification")
         if (prefs.getString("key", "").isNullOrBlank()) return skip("Gemini API key is missing")
 
-        // Keep each WhatsApp contact's conversation isolated and persistent.
-        val shortcutId = extras.getString("android.shortcutId").orEmpty()
-        val contactIdentity = "${sbn.packageName}|${shortcutId.ifBlank { name.lowercase(Locale.ROOT) }}"
         log(this, "$name: $text")
 
         worker.execute {
             try {
                 val reply = askGemini(contactIdentity, name, text)
                 if (!prefs.getBoolean("away", false)) return@execute
+                // Record before dispatch: WhatsApp may immediately repost our sent text.
+                val guardKey = "sent_" + sha256("$contactIdentity|${reply.lowercase(Locale.ROOT)}")
+                getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
+                    .edit().putLong(guardKey, System.currentTimeMillis()).apply()
                 val inputs = action.remoteInputs!!
                 val results = Bundle()
                 inputs.forEach { results.putCharSequence(it.resultKey, reply) }
