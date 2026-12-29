@@ -35,14 +35,12 @@ class MainActivity : Activity() {
         label("AwayReply", 28f)
         val key = field("Gemini API key", "key", "", true)
         val model = field("Model", "model", ReplyService.DEFAULT_MODEL, false)
-        val contacts = field("Allowed contacts, one per line (as WhatsApp shows them)", "contacts", "", false)
         val notes = field("Notes for replies (your style, when you'll be back)", "notes", "", false)
 
         button("Save") {
             prefs.edit()
                 .putString("key", key.text.toString().trim())
                 .putString("model", model.text.toString().trim())
-                .putString("contacts", contacts.text.toString())
                 .putString("notes", notes.text.toString())
                 .apply()
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
@@ -55,9 +53,14 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("away", !prefs.getBoolean("away", false)).apply()
             away.text = awayText()
         }
-        button("Refresh log") { logView.text = prefs.getString("log", "") }
-        logView = label(prefs.getString("log", "")!!, 14f)
-        label("AwayReply 1.0", 13f).setTypeface(null, Typeface.BOLD)
+        button("Refresh log") { showLog() }
+        button("Clear log") {
+            deleteFile("log.txt")
+            showLog()
+        }
+        logView = label("", 14f)
+        logView.setTextIsSelectable(true)
+        label("AwayReply 1.1", 13f).setTypeface(null, Typeface.BOLD)
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -66,6 +69,18 @@ class MainActivity : Activity() {
         })
         box.alpha = 0f
         box.animate().alpha(1f).setDuration(600).start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showLog()
+    }
+
+    private fun showLog() {
+        val access = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+            ?.contains(packageName) == true
+        val status = "Notification access: " + if (access) "granted" else "NOT granted"
+        logView.text = status + "\n\n" + ReplyService.readLog(this).ifEmpty { "No messages yet" }
     }
 
     private fun awayText() = if (prefs.getBoolean("away", false)) "Away mode: ON" else "Away mode: OFF"

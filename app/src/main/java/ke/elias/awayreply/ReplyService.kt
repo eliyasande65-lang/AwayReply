@@ -2,6 +2,7 @@ package ke.elias.awayreply
 
 import android.app.Notification
 import android.app.RemoteInput
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -9,6 +10,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -19,21 +21,24 @@ import java.util.concurrent.Executors
 class ReplyService : NotificationListenerService() {
     private val worker = Executors.newSingleThreadExecutor()
     private val lastReply = HashMap<String, Long>()
-    private val startedAt = System.currentTimeMillis()
+    private val seen = LinkedHashSet<String>()
+
+    override fun onListenerConnected() = log(this, "Listener connected")
+
+    override fun onListenerDisconnected() {
+        log(this, "Listener disconnected, reconnecting")
+        requestRebind(ComponentName(this, ReplyService::class.java))
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName != "com.whatsapp") return
+        if (sbn.packageName != "com.whatsapp" && sbn.packageName != "com.whatsapp.w4b") return
         val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("away", false)) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val extras = n.extras
-        if (extras.getBoolean("android.isGroupConversation", false)) return
-
-        val name = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        val allowed = prefs.getString("contacts", "")!!.split("\n", ",")
-            .map { it.trim() }.filter { it.isNotEmpty() }
-        if (allowed.none { it.equals(name, ignoreCase = true) }) return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
+        // Contact name, username or number: whatever WhatsApp shows
+        val name = title.replace(Regex("\\s*\\(\\d+ [^)]*\\)$"), "").trim()
 
         @Suppress("DEPRECATION")
         val last = extras.getParcelableArray("android.messages")?.lastOrNull() as? Bundle
@@ -42,12 +47,19 @@ class ReplyService : NotificationListenerService() {
         val text = (last?.getCharSequence("text")
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: return
         val time = last?.getLong("time") ?: n.`when`
-        if (time < startedAt) return
-
-        val action = n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() } ?: return
         val now = System.currentTimeMillis()
-        if (now - (lastReply[name] ?: 0L) < 5 * 60_000) return
-        lastReply[name] = now
+        if (now - time > 2 * 60_000) return
+        if (!seen.add("${sbn.key}|$time|$text")) return
+        if (seen.size > 200) seen.remove(seen.first())
+
+        fun skip(why: String) = log(this, "$name: $text\n(not replied: $why)")
+        if (extras.getBoolean("android.isGroupConversation", false)) return skip("group chat")
+        if (!prefs.getBoolean("away", false)) return skip("Away mode is off")
+        val action = n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+            ?: return skip("no Reply button on the notification")
+        if (now - (lastReply[sbn.key] ?: 0L) < 60_000) return skip("replied less than a minute ago")
+        lastReply[sbn.key] = now
+        log(this, "$name: $text")
 
         worker.execute {
             try {
@@ -59,9 +71,9 @@ class ReplyService : NotificationListenerService() {
                 val intent = Intent()
                 RemoteInput.addResultsToIntent(inputs, intent, results)
                 action.actionIntent.send(this, 0, intent)
-                log("$name: $text\n→ $reply")
+                log(this, "To $name: $reply")
             } catch (e: Exception) {
-                log("Error for $name: ${e.message}")
+                log(this, "Error for $name: ${e.message}")
             }
         }
     }
@@ -101,12 +113,20 @@ class ReplyService : NotificationListenerService() {
         }
     }
 
-    private fun log(line: String) {
-        val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
-        val all = "$stamp  $line\n\n" + prefs.getString("log", "")
-        prefs.edit().putString("log", all.take(4000)).apply()
-    }
+    companion object {
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
-    companion object { const val DEFAULT_MODEL = "gemini-3.5-flash-lite" }
+        @Synchronized
+        fun log(c: Context, line: String) {
+            val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
+            val all = "$stamp  $line\n\n" + readLog(c)
+            File(c.filesDir, "log.txt").writeText(all.take(100_000))
+        }
+
+        @Synchronized
+        fun readLog(c: Context): String {
+            val f = File(c.filesDir, "log.txt")
+            return if (f.exists()) f.readText() else ""
+        }
+    }
 }
