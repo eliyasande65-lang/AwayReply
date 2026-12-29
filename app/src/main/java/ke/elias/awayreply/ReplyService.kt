@@ -86,8 +86,7 @@ class ReplyService : NotificationListenerService() {
 
     /**
      * Sends the recent conversation with this contact, not just the latest message.
-     * History is committed only after Gemini returns a usable answer and WhatsApp accepts
-     * the notification reply action.
+     * History is committed after Gemini returns a usable answer.
      */
     private fun askGemini(contactIdentity: String, contactName: String, message: String): String {
         val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
