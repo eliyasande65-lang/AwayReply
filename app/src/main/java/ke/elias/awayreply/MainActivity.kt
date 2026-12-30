@@ -32,7 +32,7 @@ class MainActivity : Activity() {
             setGravity(Gravity.CENTER_HORIZONTAL)
             setPadding(40, 60, 40, 60)
         }
-        label("AwayReply", 28f)
+        label("J.A.R.V.I.S.", 28f)
         val key = field("Gemini API key", "key", "", true)
         val model = field("Model", "model", ReplyService.DEFAULT_MODEL, false)
         val notes = field("Notes for replies (your style, when you'll be back)", "notes", "", false)
@@ -60,7 +60,7 @@ class MainActivity : Activity() {
         }
         logView = label("", 14f)
         logView.setTextIsSelectable(true)
-        label("AwayReply 1.1", 13f).setTypeface(null, Typeface.BOLD)
+        label("J.A.R.V.I.S. 1.1", 13f).setTypeface(null, Typeface.BOLD)
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
