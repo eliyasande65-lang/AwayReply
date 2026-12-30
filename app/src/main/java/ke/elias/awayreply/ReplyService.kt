@@ -121,6 +121,12 @@ class ReplyService : NotificationListenerService() {
                 val answer = askGemini(contactIdentity, name, text)
                 if (!prefs.getBoolean("away", false)) return@execute
                 val reply = AUTO_REPLY_PREFIX + answer
+                saveRecord(this, name, "Incoming: " + text)
+                if (requiresOwnerApproval(text)) {
+                    saveApproval(this, JSONObject().put("id", messageId).put("contact", name).put("notification_key", sbn.key).put("incoming", text).put("suggestion", answer).put("created", System.currentTimeMillis()).put("status", "pending"))
+                    log(this, "Needs your approval in JARVIS Desk: " + name)
+                    return@execute
+                }
                 // Record before dispatch: WhatsApp may immediately repost our sent text.
                 val guardKey = "sent_" + sha256("$contactIdentity|"+reply.lowercase(Locale.ROOT))
                 getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
@@ -131,6 +137,7 @@ class ReplyService : NotificationListenerService() {
                 val intent = Intent()
                 RemoteInput.addResultsToIntent(inputs, intent, results)
                 action.actionIntent.send(this, 0, intent)
+                saveRecord(this, name, "JARVIS sent: " + reply)
                 log(this, "To $name: $reply")
             } catch (e: Exception) {
                 // Allow a genuine retry after a failed Gemini/send attempt.
@@ -265,6 +272,47 @@ class ReplyService : NotificationListenerService() {
         updated.put(JSONObject().put("role", "model").put("text", answer))
         memory.edit().putString(memoryKey, updated.toString()).apply()
         return answer
+    }
+
+    private fun requiresOwnerApproval(message: String): Boolean {
+        val t = message.lowercase(Locale.ROOT)
+        val triggers = listOf("send money", "mpesa", "m-pesa", "payment", "lend me", "borrow", "book for me", "reserve", "are you coming", "can you come", "will you attend", "promise", "approve", "permission", "share your", "your password", "your pin")
+        return triggers.any { t.contains(it) } || (t.contains("?") && listOf("can you", "could you", "will you", "would you", "should i", "do you agree").any { t.contains(it) })
+    }
+    private fun saveRecord(c: Context, contact: String, detail: String) {
+        val p = c.getSharedPreferences("jarvis_desk", Context.MODE_PRIVATE)
+        val a = try { JSONArray(p.getString("records", "[]")) } catch (_: Exception) { JSONArray() }
+        a.put(JSONObject().put("contact", contact).put("detail", detail).put("created", System.currentTimeMillis()))
+        while (a.length() > 500) a.remove(0)
+        p.edit().putString("records", a.toString()).apply()
+    }
+    private fun saveApproval(c: Context, item: JSONObject) {
+        val p = c.getSharedPreferences("jarvis_desk", Context.MODE_PRIVATE)
+        val a = try { JSONArray(p.getString("approvals", "[]")) } catch (_: Exception) { JSONArray() }
+        a.put(item)
+        p.edit().putString("approvals", a.toString()).apply()
+    }
+    fun approveItem(id: String): Boolean {
+        val p = getSharedPreferences("jarvis_desk", Context.MODE_PRIVATE)
+        val a = try { JSONArray(p.getString("approvals", "[]")) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until a.length()) {
+            val item = a.optJSONObject(i) ?: continue
+            if (item.optString("id") != id || item.optString("status") != "pending") continue
+            val sbn = activeNotifications?.firstOrNull { it.key == item.optString("notification_key") } ?: return false
+            val action = sbn.notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() } ?: return false
+            val inputs = action.remoteInputs ?: return false
+            val reply = AUTO_REPLY_PREFIX + item.optString("suggestion")
+            val data = Bundle()
+            inputs.forEach { data.putCharSequence(it.resultKey, reply) }
+            val intent = Intent()
+            RemoteInput.addResultsToIntent(inputs, intent, data)
+            action.actionIntent.send(this, 0, intent)
+            item.put("status", "approved")
+            p.edit().putString("approvals", a.toString()).apply()
+            saveRecord(this, item.optString("contact"), "Owner approved and sent: " + reply)
+            return true
+        }
+        return false
     }
 
     private fun sha256(value: String): String {
