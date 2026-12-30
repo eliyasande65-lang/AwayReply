@@ -70,6 +70,12 @@ class ReplyService : NotificationListenerService() {
 
         val text = last.getCharSequence("text")?.toString()?.trim().orEmpty()
         if (text.isBlank()) return
+        // Never answer JARVIS messages. The prefix is visible in WhatsApp and
+        // provides a reliable marker for ignoring our own automated replies.
+        if (text.startsWith(AUTO_REPLY_PREFIX, ignoreCase = true)) {
+            log(this, "Ignored JARVIS-tagged message from $name")
+            return
+        }
         val time = last.getLong("time", n.`when`)
         val now = System.currentTimeMillis()
         if (now - time > 2 * 60_000 || time - now > 60_000) return
@@ -112,10 +118,11 @@ class ReplyService : NotificationListenerService() {
 
         worker.execute {
             try {
-                val reply = askGemini(contactIdentity, name, text)
+                val answer = askGemini(contactIdentity, name, text)
                 if (!prefs.getBoolean("away", false)) return@execute
+                val reply = AUTO_REPLY_PREFIX + answer
                 // Record before dispatch: WhatsApp may immediately repost our sent text.
-                val guardKey = "sent_" + sha256("$contactIdentity|${reply.lowercase(Locale.ROOT)}")
+                val guardKey = "sent_" + sha256("$contactIdentity|"+reply.lowercase(Locale.ROOT))
                 getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
                     .edit().putLong(guardKey, System.currentTimeMillis()).apply()
                 val inputs = action.remoteInputs!!
@@ -154,7 +161,7 @@ class ReplyService : NotificationListenerService() {
         }
 
         val rules = """
-            You are AwayReply, a capable, natural WhatsApp conversation assistant replying on behalf
+            You are J.A.R.V.I.S., a capable, natural WhatsApp conversation assistant replying on behalf
             of the phone's owner. You are chatting directly with the contact, not writing an
             out-of-office notice.
 
@@ -174,7 +181,8 @@ class ReplyService : NotificationListenerService() {
               or make commitments on the owner's behalf.
             - Never invent private facts, money transfers, appointments, decisions or promises.
               If you do not know something personal, say so naturally and offer to pass it on.
-            - Return only the message to send. No labels, analysis, quotation marks or "Auto-reply:".
+            - Return only the message body. The app itself adds the required "[Auto] ~ " prefix.
+              Never add that prefix yourself. No labels, analysis or quotation marks.
             
             Contact name: $contactName
             Owner's reply preferences and notes:
@@ -266,6 +274,7 @@ class ReplyService : NotificationListenerService() {
 
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        private const val AUTO_REPLY_PREFIX = "[Auto] ~ "
         private const val MAX_HISTORY_MESSAGES = 24
 
         @Synchronized
