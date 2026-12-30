@@ -20,12 +20,14 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 class ReplyService : NotificationListenerService() {
+    companion object { @Volatile var running: ReplyService? = null }
     private val worker = Executors.newSingleThreadExecutor()
     private val seen = LinkedHashSet<String>()
 
-    override fun onListenerConnected() = log(this, "Listener connected")
+    override fun onListenerConnected() { running = this; log(this, "Listener connected") }
 
     override fun onListenerDisconnected() {
+        running = null
         log(this, "Listener disconnected, reconnecting")
         requestRebind(ComponentName(this, ReplyService::class.java))
     }
