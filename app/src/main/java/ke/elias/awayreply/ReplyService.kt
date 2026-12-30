@@ -20,7 +20,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 class ReplyService : NotificationListenerService() {
-    companion object { @Volatile var running: ReplyService? = null }
     private val worker = Executors.newSingleThreadExecutor()
     private val seen = LinkedHashSet<String>()
 
@@ -323,6 +322,7 @@ class ReplyService : NotificationListenerService() {
     }
 
     companion object {
+        @Volatile var running: ReplyService? = null
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         private const val AUTO_REPLY_PREFIX = "[Auto] ~ "
         private const val MAX_HISTORY_MESSAGES = 24
