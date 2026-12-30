@@ -87,8 +87,16 @@ class ReplyService : NotificationListenerService() {
             return
         }
 
-        // Persist the inbound event before queuing work. This survives service restarts
-        // and prevents duplicate webhook/notification updates from triggering Gemini twice.
+
+        fun skip(why: String) = log(this, "$name: $text\n(not replied: $why)")
+        if (extras.getBoolean("android.isGroupConversation", false)) return skip("group chat")
+        if (!prefs.getBoolean("away", false)) return skip("Away mode is off")
+        val action = n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+            ?: return skip("no Reply button on the notification")
+        if (prefs.getString("key", "").isNullOrBlank()) return skip("Gemini API key is missing")
+
+        // Persist only messages that are eligible for a reply. This survives service
+        // restarts and prevents duplicate notification updates from triggering Gemini twice.
         val messageId = sha256("$contactIdentity|$time|${text.lowercase(Locale.ROOT)}")
         val processed = getSharedPreferences("processed_messages", Context.MODE_PRIVATE)
         val processedAt = processed.getLong(messageId, 0L)
@@ -99,13 +107,6 @@ class ReplyService : NotificationListenerService() {
             log(this, "Could not persist duplicate guard for $name; skipped to avoid repeat replies")
             return
         }
-
-        fun skip(why: String) = log(this, "$name: $text\n(not replied: $why)")
-        if (extras.getBoolean("android.isGroupConversation", false)) return skip("group chat")
-        if (!prefs.getBoolean("away", false)) return skip("Away mode is off")
-        val action = n.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
-            ?: return skip("no Reply button on the notification")
-        if (prefs.getString("key", "").isNullOrBlank()) return skip("Gemini API key is missing")
 
         log(this, "$name: $text")
 
