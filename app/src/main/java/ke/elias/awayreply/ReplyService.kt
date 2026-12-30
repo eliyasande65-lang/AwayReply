@@ -41,33 +41,64 @@ class ReplyService : NotificationListenerService() {
         val name = title.replace(Regex("\\s*\\(\\d+ [^)]*\\)$"), "").trim()
 
         @Suppress("DEPRECATION")
-        val last = extras.getParcelableArray("android.messages")?.lastOrNull() as? Bundle
-        // A message without a sender is one I wrote myself.
-        if (last != null && last.get("sender") == null && last.get("sender_person") == null) return
-        val text = (last?.getCharSequence("text")
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+        val messages = extras.getParcelableArray("android.messages")
+        val last = messages?.lastOrNull() as? Bundle
+        if (last == null) {
+            // Do not fall back to EXTRA_TEXT: it does not identify who sent the message.
+            log(this, "Ignored notification without sender metadata for $name")
+            return
+        }
+
+        val senderText = last.getCharSequence("sender")?.toString()?.trim().orEmpty()
+        val senderPerson = last.getParcelable<android.app.Person>("sender_person")
+        val senderName = (senderPerson?.name?.toString() ?: senderText).trim()
+        val normalizedSender = senderName.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]"), "")
+        val normalizedContact = name.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+        // In a one-to-one WhatsApp notification, the incoming sender must be the
+        // contact shown in the notification title. Self-authored MessagingStyle
+        // entries have a null sender on many Android/WhatsApp versions; some versions
+        // expose the device's own display name instead. Reject both cases.
+        if (senderName.isBlank() ||
+            normalizedSender in setOf("you", "me", "yourself") ||
+            normalizedSender != normalizedContact) {
+            log(this, "Ignored non-contact/self message in $name (sender='$senderName')")
+            return
+        }
+
+        val text = last.getCharSequence("text")?.toString()?.trim().orEmpty()
         if (text.isBlank()) return
-        val time = last?.getLong("time") ?: n.`when`
+        val time = last.getLong("time", n.`when`)
         val now = System.currentTimeMillis()
         if (now - time > 2 * 60_000 || time - now > 60_000) return
 
         // Keep each WhatsApp contact's conversation isolated and persistent.
         val shortcutId = extras.getString("android.shortcutId").orEmpty()
-        val contactIdentity = "${sbn.packageName}|${shortcutId.ifBlank { name.lowercase(Locale.ROOT) }}"
+        val contactIdentity = "${sbn.packageName}|${shortcutId.ifBlank { normalizedContact }}"
 
-        // RemoteInput replies can cause WhatsApp to repost a notification containing our
-        // own reply. Remember replies before sending and ignore matching notification echoes.
+        // Ignore WhatsApp notification echoes of replies already sent.
         val outgoing = getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
         val outgoingKey = "sent_" + sha256("$contactIdentity|${text.lowercase(Locale.ROOT)}")
         val sentAt = outgoing.getLong(outgoingKey, 0L)
-        if (sentAt > 0L && now - sentAt in 0L..60_000L) {
+        if (sentAt > 0L && now - sentAt in 0L..120_000L) {
             log(this, "Ignored own-reply notification echo for $name")
             return
         }
 
-        val messageId = "${sbn.key}|$time|$text"
+        // Persist the inbound event before queuing work. This survives service restarts
+        // and prevents duplicate webhook/notification updates from triggering Gemini twice.
+        val messageId = sha256("$contactIdentity|$time|${text.lowercase(Locale.ROOT)}")
+        val processed = getSharedPreferences("processed_messages", Context.MODE_PRIVATE)
+        val processedAt = processed.getLong(messageId, 0L)
+        if (processedAt > 0L && now - processedAt < 24 * 60 * 60_000L) return
         if (!seen.add(messageId)) return
         if (seen.size > 300) seen.remove(seen.first())
+        if (!processed.edit().putLong(messageId, now).commit()) {
+            log(this, "Could not persist duplicate guard for $name; skipped to avoid repeat replies")
+            return
+        }
 
         fun skip(why: String) = log(this, "$name: $text\n(not replied: $why)")
         if (extras.getBoolean("android.isGroupConversation", false)) return skip("group chat")
@@ -94,6 +125,9 @@ class ReplyService : NotificationListenerService() {
                 action.actionIntent.send(this, 0, intent)
                 log(this, "To $name: $reply")
             } catch (e: Exception) {
+                // Allow a genuine retry after a failed Gemini/send attempt.
+                getSharedPreferences("processed_messages", Context.MODE_PRIVATE)
+                    .edit().remove(messageId).apply()
                 log(this, "Error for $name: ${e.message ?: e.javaClass.simpleName}")
             }
         }
