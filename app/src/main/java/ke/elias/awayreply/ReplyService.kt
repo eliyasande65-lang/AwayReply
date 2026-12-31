@@ -32,7 +32,15 @@ class ReplyService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName != "com.whatsapp" && sbn.packageName != "com.whatsapp.w4b") return
+        // Supported inbox apps. Replies are sent only when the notification exposes
+        // an Android RemoteInput action; ordinary Facebook notifications are ignored.
+        val supportedPackages = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.facebook.orca",   // Facebook Messenger
+            "com.facebook.katana"  // Facebook app inbox notifications, when reply is supported
+        )
+        if (sbn.packageName !in supportedPackages) return
         val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -169,7 +177,7 @@ class ReplyService : NotificationListenerService() {
         }
 
         val rules = """
-            You are J.A.R.V.I.S., a capable, natural WhatsApp conversation assistant replying on behalf
+            You are J.A.R.V.I.S., a capable, natural messaging assistant replying on behalf
             of the phone's owner. You are chatting directly with the contact, not writing an
             out-of-office notice.
 
