@@ -38,7 +38,8 @@ class ReplyService : NotificationListenerService() {
             "com.whatsapp",
             "com.whatsapp.w4b",
             "com.facebook.orca",   // Facebook Messenger
-            "com.facebook.katana"  // Facebook app inbox notifications, when reply is supported
+            "com.facebook.katana", // Facebook app inbox notifications, when reply is supported
+            "com.facebook.lite"    // Facebook Lite inbox notifications, when inline reply is supported
         )
         if (sbn.packageName !in supportedPackages) return
         val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
@@ -89,11 +90,11 @@ class ReplyService : NotificationListenerService() {
         val now = System.currentTimeMillis()
         if (now - time > 2 * 60_000 || time - now > 60_000) return
 
-        // Keep each WhatsApp contact's conversation isolated and persistent.
+        // Keep each contact's conversation isolated by app and persistent.
         val shortcutId = extras.getString("android.shortcutId").orEmpty()
         val contactIdentity = "${sbn.packageName}|${shortcutId.ifBlank { normalizedContact }}"
 
-        // Ignore WhatsApp notification echoes of replies already sent.
+        // Ignore notification echoes of replies already sent.
         val outgoing = getSharedPreferences("outgoing_guard", Context.MODE_PRIVATE)
         val outgoingKey = "sent_" + sha256("$contactIdentity|${text.lowercase(Locale.ROOT)}")
         val sentAt = outgoing.getLong(outgoingKey, 0L)
