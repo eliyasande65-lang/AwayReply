@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="J.A.R.V.I.S." android:allowBackup="false"
+    <application android:label="J.A.R.V.I.S." android:icon="@drawable/jarvis_logo" android:roundIcon="@drawable/jarvis_logo" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
